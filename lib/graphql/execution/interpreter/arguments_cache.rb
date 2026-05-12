@@ -33,6 +33,15 @@ module GraphQL
 
         end
 
+        # Return already-coerced arguments without triggering coercion.
+        # Used by {GraphQL::Backtrace::Table} to avoid re-running `prepare:`
+        # @return [GraphQL::Execution::Interpreter::Arguments, nil]
+        def fetch_if_cached(ast_node, argument_owner, parent_object)
+          owner_storage = @storage.fetch(argument_owner, nil) or return nil
+          parent_storage = owner_storage.fetch(parent_object, nil) or return nil
+          parent_storage.fetch(ast_node, nil)
+        end
+
         # @yield [Interpreter::Arguments, Lazy<Interpreter::Arguments>] The finally-loaded arguments
         def dataload_for(ast_node, argument_owner, parent_object, &block)
           # First, normalize all AST or Ruby values to a plain Ruby hash

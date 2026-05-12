@@ -90,7 +90,7 @@ module GraphQL
 
           if ast_node
             field_defn = query.get_field(result.graphql_result_type, ast_node.name)
-            args = query.arguments_for(ast_node, field_defn).to_h
+            args = query.arguments_cache.fetch_if_cached(ast_node, field_defn, nil)&.to_h || {}
             field_path = field_defn.path
             if ast_node.alias
               field_path += " as #{ast_node.alias}"
