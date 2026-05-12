@@ -376,3 +376,66 @@ describe GraphQL::Backtrace do
     end
   end
 end
+
+# When GraphQL::Backtrace is enabled and a RelayClassicMutation argument's
+# prepare: callback raises a StandardError, the process hangs in infinite
+# recursion:
+#
+#   prepare_author raises RuntimeError
+#   → handle_or_reraise wraps it in TracedError
+#   → TracedError.initialize calls Table#rows to build the backtrace
+#   → Table#rows calls query.arguments_for (arguments_cache.fetch, no block)
+#   → coerce_arguments runs run_isolated, re-invoking the same prepare_author
+#   → another TracedError.initialize → Table#rows → arguments_for → ...
+#
+# The fix: Table#rows uses fetch_if_cached so it reads only already-coerced
+# arguments rather than triggering a fresh coercion.
+describe "GraphQL::Backtrace with RelayClassicMutation and prepare: raising" do
+  let(:schema) do
+    create_comment_mutation = Class.new(GraphQL::Schema::RelayClassicMutation) do
+      graphql_name "CreateComment"
+
+      argument :author_id, String, required: true, as: :author, prepare: :prepare_author
+      argument :body,      String, required: true
+
+      field :comment_id, String, null: true
+
+      def self.prepare_author(id, _ctx)
+        raise "Author #{id} not found"
+      end
+
+      def resolve(author:, body:)
+        { comment_id: "new-comment" }
+      end
+    end
+
+    mutation_type = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Mutation"
+      field :create_comment, mutation: create_comment_mutation
+    end
+
+    query_type = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Query"
+      field :noop, String
+      define_method(:noop) { "noop" }
+    end
+
+    Class.new(GraphQL::Schema) do
+      use GraphQL::Backtrace
+      query query_type
+      mutation mutation_type
+    end
+  end
+
+  it "raises TracedError without hanging" do
+    assert_raises(GraphQL::Backtrace::TracedError) do
+      schema.execute(<<~GQL)
+        mutation {
+          createComment(input: { authorId: "unknown", body: "hello" }) {
+            commentId
+          }
+        }
+      GQL
+    end
+  end
+end
